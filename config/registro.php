@@ -41,7 +41,7 @@ return [
         'destino' => env('REGISTRO_FOTOS_DESTINO', 'hostinger'),
         'dir' => env('REGISTRO_FOTOS_DIR', storage_path('app/public/registro')),
         'url' => env('REGISTRO_FOTOS_URL', rtrim((string) env('APP_URL', ''), '/') . '/storage/registro'),
-        'max' => 10,
+        'max' => (int) env('REGISTRO_FOTOS_MAX', 6), // 2026-12-06: antes 10; menos espacio en Hostinger (las primeras suelen ser las mejores)
         'lado_max' => 1280,
         'lado_min' => 240,        // más chica que esto no sirve (íconos, logos)
         'calidad' => 74,

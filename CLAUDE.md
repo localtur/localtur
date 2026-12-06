@@ -26,7 +26,7 @@ Estado al 2026-11-06: pausado para trabajar en alojarse.cl. Respuestas al usuari
 ## Importador del registro de prestadores → alojarse.cl (2026-11-09)
 - `php artisan registro:importar` (App\Registro\*, config/registro.php). Programado en tandas cada 10 min de 01:00 a 06:50 Chile (routes/console.php, log storage/logs/registro.log);
   en Hostinger hace falta un cron cada minuto con `php artisan schedule:run` (usar la ruta completa de PHP 8.3 del alias).
-- Recorre todos los tipos menos aéreo (6) y ferroviario (8), lee fichas por partes (1.500/noche), fotos ≤10 en WebP
+- Recorre todos los tipos menos aéreo (6) y ferroviario (8), lee fichas por partes (1.500/noche), fotos ≤6 en WebP (REGISTRO_FOTOS_MAX; antes 10)
   (descarta sin-foto, genéricas repetidas, íconos y duplicados por aHash) y envía a Base44 `importarRegistro` con
   `x-cron-secret` = CRON_SECRET de Base44 (`ALOJARSE_CRON_SECRET` en .env). Opciones: --probar, --ficha=ID --simular, --tipo=.
 - Subida de fotos APAGADA por defecto: `REGISTRO_SUBIR_FOTOS=true` en .env la activa;
