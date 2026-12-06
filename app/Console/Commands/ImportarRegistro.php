@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Registro\ClienteAlojarse;
 use App\Registro\Geocodificador;
+use App\Registro\AlmacenFotos;
 use App\Registro\OptimizadorFotos;
 use App\Registro\Parser;
 use Illuminate\Console\Command;
@@ -49,6 +50,8 @@ class ImportarRegistro extends Command
 
     private ClienteAlojarse $alojarse;
 
+    private AlmacenFotos $almacen;
+
     private float $limite;
 
     private array $cuenta = ['paginas' => 0, 'nuevas' => 0, 'leidas' => 0, 'enviadas' => 0, 'sin_cambios' => 0, 'fotos_subidas' => 0, 'fotos_descartadas' => 0, 'errores' => 0, 'limite' => 0];
@@ -59,6 +62,7 @@ class ImportarRegistro extends Command
         $this->parser = new Parser($cfg['base']);
         $this->optimizador = new OptimizadorFotos($cfg['fotos']);
         $this->alojarse = new ClienteAlojarse($cfg['alojarse']['url'], $cfg['alojarse']['secreto']);
+        $this->almacen = new AlmacenFotos($cfg['fotos']['dir'], $cfg['fotos']['url']);
         if ($cfg['geocodificar']) {
             $this->geo = new Geocodificador($cfg['nominatim'], $cfg['agente']);
         }
@@ -67,6 +71,9 @@ class ImportarRegistro extends Command
         if ($this->option('probar')) {
             $r = $this->alojarse->estado();
             $this->info('Conexión con alojarse: ' . json_encode($r, JSON_UNESCAPED_UNICODE));
+            if ($cfg['fotos']['destino'] === 'hostinger') {
+                $this->probarFotos();
+            }
 
             return self::SUCCESS;
         }
@@ -237,6 +244,24 @@ class ImportarRegistro extends Command
         ];
     }
 
+    /** Guarda una foto de prueba en la carpeta pública y comprueba que se ve desde internet. */
+    private function probarFotos(): void
+    {
+        $cfg = config('registro.fotos');
+        $img = imagecreatetruecolor(8, 8);
+        ob_start();
+        imagewebp($img, null, 80);
+        $webp = ob_get_clean();
+        try {
+            $url = $this->almacen->guardar($webp, 'prueba-alojarse', sha1('prueba-alojarse'));
+            $r = Http::timeout(20)->get($url);
+            $ok = $r->successful() && str_starts_with((string) $r->body(), 'RIFF');
+            $ok ? $this->info("Fotos en Hostinger: OK ($url)") : $this->error("Fotos en Hostinger: la URL respondió {$r->status()} ($url). Revisa REGISTRO_FOTOS_URL o corre php artisan storage:link");
+        } catch (\Throwable $e) {
+            $this->error('Fotos en Hostinger: ' . $e->getMessage() . " (carpeta {$cfg['dir']})");
+        }
+    }
+
     /**
      * Descarga, filtra, optimiza y sube las fotos. Devuelve [urls, completas]; completas = false si alguna
      * descarga falló por la red (así alojarse no borra fotos buenas por un error pasajero).
@@ -288,7 +313,11 @@ class ImportarRegistro extends Command
 
                 continue;
             }
-            $url = $this->option('simular') ? 'https://simulada.invalid/' . $sha . '.webp' : $this->alojarse->subirFoto($opt['webp'], Str::slug($nombre) . '-' . (count($urls) + 1));
+            $url = match (true) {
+                (bool) $this->option('simular') => 'https://simulada.invalid/' . $sha . '.webp',
+                $cfg['destino'] === 'hostinger' => $this->almacen->guardar($opt['webp'], $nombre, $sha),
+                default => $this->alojarse->subirFoto($opt['webp'], Str::slug($nombre) . '-' . (count($urls) + 1)),
+            };
             if (! $this->option('simular')) {
                 DB::table('registro_fotos')->insert(['sha1' => $sha, 'ahash' => $opt['ahash'], 'url' => $url, 'primera_ficha' => $fichaId, 'created_at' => now(), 'updated_at' => now()]);
                 $this->cuenta['fotos_subidas']++;

@@ -29,8 +29,14 @@ Estado al 2026-11-06: pausado para trabajar en alojarse.cl. Respuestas al usuari
 - Recorre todos los tipos menos aéreo (6) y ferroviario (8), lee fichas por partes (1.500/noche), fotos ≤10 en WebP
   (descarta sin-foto, genéricas repetidas, íconos y duplicados por aHash) y envía a Base44 `importarRegistro` con
   `x-cron-secret` = CRON_SECRET de Base44 (`ALOJARSE_CRON_SECRET` en .env). Opciones: --probar, --ficha=ID --simular, --tipo=.
-- Subida de fotos APAGADA por defecto (créditos de integración Base44): `REGISTRO_SUBIR_FOTOS=true` en .env la activa;
+- Subida de fotos APAGADA por defecto: `REGISTRO_SUBIR_FOTOS=true` en .env la activa;
   luego `php artisan registro:importar --reencolar-fotos` vuelve a poner en cola los avisos enviados sin fotos.
+- 2026-12-06: las fotos quedan **en Hostinger**, no en Base44 (`REGISTRO_FOTOS_DESTINO=hostinger`, por defecto; App\Registro\AlmacenFotos):
+  WebP en `REGISTRO_FOTOS_DIR` (por defecto storage/app/public/registro) servidas en `REGISTRO_FOTOS_URL` (https; por defecto
+  APP_URL/storage/registro). Recomendado: subdominio fotos.localtur.com → `~/domains/fotos.localtur.com/public_html`, con
+  `REGISTRO_FOTOS_DIR=/home/u223144618/domains/fotos.localtur.com/public_html/registro` y `REGISTRO_FOTOS_URL=https://fotos.localtur.com/registro`.
+  `php artisan registro:importar --probar` guarda una foto de prueba y comprueba que se ve desde internet. alojarse.cl solo guarda la URL.
+  `REGISTRO_FOTOS_DESTINO=alojarse` vuelve a subirlas a Base44 (~1 crédito por foto).
 - Las fotos NO se atribuyen a SERNATUR: son del negocio, publicadas en su inscripción. Sin fotos → ilustraciones propias.
 - Tablas de control: registro_fichas, registro_fotos, registro_geocodigos (OSM Nominatim, 1/s), registro_listados.
 

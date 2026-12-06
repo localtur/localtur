@@ -93,7 +93,7 @@ class RegistroImportarTest extends TestCase
 
     public function test_importa_y_envia_a_alojarse(): void
     {
-        config(['registro.pausa_ms' => 0, 'registro.geocodificar' => false, 'registro.alojarse.secreto' => 'sek', 'registro.tipos' => ['1' => 'Alojamiento'], 'registro.fotos.subir' => true]);
+        config(['registro.pausa_ms' => 0, 'registro.geocodificar' => false, 'registro.alojarse.secreto' => 'sek', 'registro.tipos' => ['1' => 'Alojamiento'], 'registro.fotos.subir' => true, 'registro.fotos.destino' => 'alojarse']);
         $perfil = $this->foto(1600, 1200, 11);
         $enviados = [];
         $subidas = 0;
@@ -156,6 +156,54 @@ class RegistroImportarTest extends TestCase
         $this->artisan('registro:importar')->assertSuccessful();
         $this->assertSame([], $enviados);
         $this->assertSame(2, $subidas);
+    }
+
+    public function test_fotos_quedan_en_hostinger_sin_subirlas_a_base44(): void
+    {
+        $dir = sys_get_temp_dir() . '/fotos-' . uniqid();
+        config(['registro.pausa_ms' => 0, 'registro.geocodificar' => false, 'registro.alojarse.secreto' => 'sek', 'registro.tipos' => ['1' => 'Alojamiento'],
+            'registro.fotos.subir' => true, 'registro.fotos.destino' => 'hostinger', 'registro.fotos.dir' => $dir, 'registro.fotos.url' => 'https://fotos.localtur.com/registro']);
+        $perfil = $this->foto(1600, 1200, 11);
+        $enviados = [];
+        Http::fake(function (Request $r) use ($perfil, &$enviados) {
+            $u = $r->url();
+            if (str_contains($u, 'alojarse.cl')) {
+                $this->assertNotSame('subir_foto', $r['accion'], 'con destino hostinger no se sube nada a Base44');
+                $enviados = array_merge($enviados, $r['items']);
+
+                return Http::response(['resultados' => array_map(fn ($i) => ['id' => $i['id'], 'estado' => 'creado', 'aviso_id' => 'c' . $i['id'], 'entidad' => 'Cabin'], $r['items'])]);
+            }
+            if (str_contains($u, 'resultado.php')) {
+                return Http::response(str_contains($u, 'page=1') ? $this->html('listado.html') : '<html>0 Servicios</html>');
+            }
+            if (str_contains($u, '/fotos/perfil.jpg') || str_contains($u, '/fotos/g2.jpg')) {
+                return Http::response($perfil, 200, ['Content-Type' => 'image/jpeg']);
+            }
+            if (str_contains($u, '/fotos/g1-grande.jpg')) {
+                return Http::response($this->foto(1200, 900, 12), 200, ['Content-Type' => 'image/jpeg']);
+            }
+            if (str_contains($u, '/fotos/')) {
+                return Http::response('no', 404);
+            }
+            if (str_contains($u, '25890')) {
+                return Http::response('no', 404);
+            }
+
+            return Http::response($this->html('ficha.html'));
+        });
+
+        $this->artisan('registro:importar')->assertSuccessful();
+
+        $this->assertCount(1, $enviados);
+        $fotos = $enviados[0]['fotos'];
+        $this->assertCount(2, $fotos);
+        foreach ($fotos as $url) {
+            $this->assertMatchesRegularExpression('#^https://fotos\.localtur\.com/registro/[0-9a-f]{2}/cabanas-el-arrayan-[0-9a-f]{10}\.webp$#', $url);
+            $archivo = $dir . substr($url, strlen('https://fotos.localtur.com/registro'));
+            $this->assertFileExists($archivo);
+            $this->assertSame('RIFF', substr(file_get_contents($archivo), 0, 4));
+        }
+        $this->assertSame($fotos, DB::table('registro_fotos')->whereNotNull('url')->orderBy('id')->pluck('url')->all());
     }
 
     public function test_sin_subir_fotos_envia_sin_fotos_y_luego_reencola(): void
