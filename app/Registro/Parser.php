@@ -46,7 +46,8 @@ class Parser
             'id' => preg_match('~/(\d+)-~', $url, $m) ? $m[1] : null,
             'url' => $url,
             'nombre' => $texto('.//*[' . $this->clase('tituloperfil') . ']'),
-            'clasificacion' => $texto('.//h5'),
+            // Un texto de carga («Cargando...») no es una clasificación: así quedaron 120 avisos en septiembre de 2026
+            'clasificacion' => preg_match('/^\s*(cargando|loading)\b|^\s*(\.{2,}|…)\s*$/iu', $t = $texto('.//h5')) ? '' : $t,
             'region' => $texto('.//*[' . $this->clase('region') . ']'),
             'direccion' => '', 'localidad' => '', 'comuna' => '', 'telefono' => '', 'email' => '',
         ];
