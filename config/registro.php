@@ -36,7 +36,12 @@ return [
         // pocos créditos del mes). Con false los avisos se envían sin fotos (no se borran las que ya tienen)
         // y después se vuelven a poner en cola con: php artisan registro:importar --reencolar-fotos
         'subir' => (bool) env('REGISTRO_SUBIR_FOTOS', false),
-        'max' => 10,
+        // Dónde quedan las fotos (2026-12-06): 'hostinger' = en este mismo servidor (sin créditos de Base44; ver
+        // App\Registro\AlmacenFotos) o 'alojarse' = subidas a Base44 (gasta ~1 crédito por foto).
+        'destino' => env('REGISTRO_FOTOS_DESTINO', 'hostinger'),
+        'dir' => env('REGISTRO_FOTOS_DIR', storage_path('app/public/registro')),
+        'url' => env('REGISTRO_FOTOS_URL', rtrim((string) env('APP_URL', ''), '/') . '/storage/registro'),
+        'max' => (int) env('REGISTRO_FOTOS_MAX', 6), // 2026-12-06: antes 10; menos espacio en Hostinger (las primeras suelen ser las mejores)
         'lado_max' => 1280,
         'lado_min' => 240,        // más chica que esto no sirve (íconos, logos)
         'calidad' => 74,
