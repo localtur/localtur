@@ -37,6 +37,10 @@ Estado al 2026-11-06: pausado para trabajar en alojarse.cl. Respuestas al usuari
   `REGISTRO_FOTOS_DIR=/home/u223144618/domains/fotos.localtur.com/public_html/registro` y `REGISTRO_FOTOS_URL=https://fotos.localtur.com/registro`.
   `php artisan registro:importar --probar` guarda una foto de prueba y comprueba que se ve desde internet. alojarse.cl solo guarda la URL.
   `REGISTRO_FOTOS_DESTINO=alojarse` vuelve a subirlas a Base44 (~1 crédito por foto).
+- 2026-12-06: **panel en el admin de alojarse.cl** (sin SSH): `POST /registro-panel` (RegistroPanelController, header `x-cron-secret` =
+  ALOJARSE_CRON_SECRET, sin CSRF) devuelve estado (fichas por estado, en cola, fotos en Hostinger/Base44, espacio usado cada 30 min,
+  disco libre, avance de listados, últimas 60 líneas de registro.log) y corre `probar`, `reencolar_fotos`, `reencolar_limite`.
+  Lo llama la función `importadorRegistro` de Base44 (solo admin) → Admin → Herramientas SEO → «Importador del registro».
 - Las fotos NO se atribuyen a SERNATUR: son del negocio, publicadas en su inscripción. Sin fotos → ilustraciones propias.
 - Tablas de control: registro_fichas, registro_fotos, registro_geocodigos (OSM Nominatim, 1/s), registro_listados.
 

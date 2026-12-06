@@ -10,6 +10,10 @@ use Illuminate\Support\Facades\Route;
 
 Route::get('/robots.txt', [SitioController::class, 'robots']);
 
+// Estado y acciones del importador para el admin de alojarse.cl (protegido con el secreto compartido; sin CSRF)
+Route::post('/registro-panel', \App\Http\Controllers\RegistroPanelController::class)
+    ->withoutMiddleware([\Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class]);
+
 // Cuentas: mismas rutas en todas las marcas (alojarse.cl/cuenta, localtur.com/cuenta)
 Route::middleware(ResolverPais::class)->group(function () {
     Route::middleware('guest')->group(function () {
