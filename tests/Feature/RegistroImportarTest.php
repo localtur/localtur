@@ -69,6 +69,10 @@ class RegistroImportarTest extends TestCase
             'https://serviciosturisticos.sernatur.cl/fotos/g3.jpg',
             'https://serviciosturisticos.sernatur.cl/fotos/logo.png',
         ], $d['fotos']);
+
+        // Una ficha leída antes de terminar de cargar no envía «Cargando...» como clasificación
+        $cargando = str_replace('<h5>Cabaña</h5>', '<h5>Cargando...</h5>', $this->html('ficha.html'));
+        $this->assertSame('', $p->detalle($cargando, 'https://serviciosturisticos.sernatur.cl/31002-cabanas-el-arrayan')['clasificacion']);
     }
 
     public function test_optimiza_y_reconoce_duplicados(): void
