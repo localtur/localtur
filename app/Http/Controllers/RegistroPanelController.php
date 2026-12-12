@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\DB;
  * Estado y acciones del importador del registro para el admin de alojarse.cl (2026-12-06: «evitar SSH y terminal»).
  * alojarse.cl (función importadorRegistro de Base44, solo admin) llama aquí con el mismo secreto compartido que usa el
  * importador (x-cron-secret = ALOJARSE_CRON_SECRET). Sin el secreto correcto responde 403.
- * Acciones: estado (por defecto), probar (conexión y fotos), reencolar_fotos, reencolar_limite.
+ * Acciones: estado (por defecto), probar (conexión y fotos), reencolar_fotos, reencolar_limite, reencolar_no_vigentes.
  */
 class RegistroPanelController
 {
@@ -24,7 +24,7 @@ class RegistroPanelController
         }
 
         $accion = (string) $request->input('accion', 'estado');
-        $comandos = ['probar' => '--probar', 'reencolar_fotos' => '--reencolar-fotos', 'reencolar_limite' => '--reencolar-limite'];
+        $comandos = ['probar' => '--probar', 'reencolar_fotos' => '--reencolar-fotos', 'reencolar_limite' => '--reencolar-limite', 'reencolar_no_vigentes' => '--reencolar-no-vigentes'];
         if (isset($comandos[$accion])) {
             Artisan::call('registro:importar', [$comandos[$accion] => true]);
 
