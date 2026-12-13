@@ -38,7 +38,8 @@ class ImportarRegistro extends Command
         {--simular : No sube fotos ni envía nada a alojarse}
         {--probar : Probar la conexión con alojarse y terminar}
         {--reencolar-limite : Vuelve a poner en cola las fichas que fallaron solo por el límite de peticiones de Base44}
-        {--reencolar-fotos : Vuelve a poner en cola los avisos enviados sin fotos (cuando se activa REGISTRO_SUBIR_FOTOS)}';
+        {--reencolar-fotos : Vuelve a poner en cola los avisos enviados sin fotos (cuando se activa REGISTRO_SUBIR_FOTOS)}
+        {--reencolar-no-vigentes : Vuelve a poner en cola las fichas «no vigentes» que alojarse no copió antes del 12-dic-2026}';
 
     protected $description = 'Importa el registro de prestadores turísticos a alojarse.cl (con fotos optimizadas)';
 
@@ -83,6 +84,16 @@ class ImportarRegistro extends Command
                 ->where(fn ($q) => $q->where('error', 'like', '%rate limit%')->orWhere('error', 'like', '%traffic volume limit%')->orWhere('error', 'like', '%too many requests%'))
                 ->update(['estado' => 'pendiente', 'intentos' => 0, 'error' => null, 'updated_at' => now()]);
             $this->info("$n fichas que fallaron por el límite de Base44 quedaron en cola de nuevo.");
+
+            return self::SUCCESS;
+        }
+
+        // 2026-12-12: la vigencia del registro es solo informativa en alojarse.cl (decisión del dueño). Las fichas que antes
+        // volvieron como «no_vigente» (sin copiar) se leen y se envían de nuevo; alojarse ahora las crea y publica con sus criterios.
+        if ($this->option('reencolar-no-vigentes')) {
+            $n = DB::table('registro_fichas')->where('estado', 'no_vigente')
+                ->update(['estado' => 'pendiente', 'huella' => null, 'intentos' => 0, 'error' => null, 'updated_at' => now()]);
+            $this->info("$n fichas «no vigentes» quedaron en cola: se copian en las próximas noches.");
 
             return self::SUCCESS;
         }
@@ -238,7 +249,7 @@ class ImportarRegistro extends Command
             'id' => $ficha->registro_id, 'tipo' => $ficha->tipo, 'url' => $ficha->url,
             'nombre' => $d['nombre'], 'clasificacion' => $d['clasificacion'], 'region' => $d['region'],
             'comuna' => $d['comuna'], 'localidad' => $d['localidad'], 'direccion' => $d['direccion'],
-            'telefono' => $d['telefono'], 'email' => $d['email'], // alojarse los guarda en privado; nunca se publican
+            'telefono' => $d['telefono'], 'email' => $d['email'], // alojarse los guarda en privado (ContactoRegistro) y los usa para activar y avisar consultas
             'lat' => $d['lat'], 'lng' => $d['lng'], 'vigente' => $d['vigente'],
             'fotos' => $fotos, 'fotos_completas' => $completas,
         ];

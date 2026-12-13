@@ -47,4 +47,19 @@ class RegistroPanelTest extends TestCase
 
         $this->postJson('/registro-panel', ['accion' => 'borrar_todo'], ['x-cron-secret' => 'sek'])->assertStatus(400);
     }
+
+    public function test_reencolar_no_vigentes(): void
+    {
+        config(['registro.alojarse.secreto' => 'sek']);
+        $ahora = now();
+        DB::table('registro_fichas')->insert([
+            ['registro_id' => '10', 'tipo' => '1', 'url' => 'u10', 'estado' => 'no_vigente', 'huella' => 'abc', 'fotos' => 0, 'created_at' => $ahora, 'updated_at' => $ahora],
+            ['registro_id' => '11', 'tipo' => '1', 'url' => 'u11', 'estado' => 'creado', 'huella' => 'def', 'fotos' => 0, 'created_at' => $ahora, 'updated_at' => $ahora],
+        ]);
+        $r = $this->postJson('/registro-panel', ['accion' => 'reencolar_no_vigentes'], ['x-cron-secret' => 'sek'])->assertOk();
+        $this->assertStringContainsString('1 fichas', $r->json('salida'));
+        $this->assertSame('pendiente', DB::table('registro_fichas')->where('registro_id', '10')->value('estado'));
+        $this->assertNull(DB::table('registro_fichas')->where('registro_id', '10')->value('huella'));
+        $this->assertSame('creado', DB::table('registro_fichas')->where('registro_id', '11')->value('estado'));
+    }
 }

@@ -41,6 +41,7 @@ Estado al 2026-11-06: pausado para trabajar en alojarse.cl. Respuestas al usuari
   ALOJARSE_CRON_SECRET, sin CSRF) devuelve estado (fichas por estado, en cola, fotos en Hostinger/Base44, espacio usado cada 30 min,
   disco libre, avance de listados, últimas 60 líneas de registro.log) y corre `probar`, `reencolar_fotos`, `reencolar_limite`.
   Lo llama la función `importadorRegistro` de Base44 (solo admin) → Admin → Herramientas SEO → «Importador del registro».
+- 2026-12-12: **la vigencia del registro es solo informativa** (decisión del dueño: alojarse.cl no es autoridad). alojarse crea y publica también las fichas «no vigentes» y guarda `registro_vigente` en el aviso. `php artisan registro:importar --reencolar-no-vigentes` (o el botón del panel, acción `reencolar_no_vigentes`) vuelve a poner en cola las que antes quedaron como `no_vigente`.
 - Las fotos NO se atribuyen a SERNATUR: son del negocio, publicadas en su inscripción. Sin fotos → ilustraciones propias.
 - Tablas de control: registro_fichas, registro_fotos, registro_geocodigos (OSM Nominatim, 1/s), registro_listados.
 
