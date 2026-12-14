@@ -289,9 +289,45 @@ class RegistroImportarTest extends TestCase
         $this->assertSame(['error', 2], [$b->estado, (int) $b->intentos], 'los otros errores no se tocan');
     }
 
+    public function test_sin_conexion_con_el_registro_no_marca_errores(): void
+    {
+        config(['registro.pausa_ms' => 0, 'registro.geocodificar' => false, 'registro.alojarse.secreto' => 'sek', 'registro.tipos' => ['1' => 'Alojamiento']]);
+        $fila = fn (string $id, string $estado, ?string $error, int $intentos) => ['registro_id' => $id, 'tipo' => '1', 'url' => "https://serviciosturisticos.sernatur.cl/$id-a", 'estado' => $estado, 'error' => $error, 'intentos' => $intentos, 'created_at' => now(), 'updated_at' => now()];
+        DB::table('registro_fichas')->insert([$fila('1', 'pendiente', null, 0), $fila('2', 'error', 'La ficha respondió 0', 5)]);
+        $alojarse = 0;
+        Http::fake(function (Request $r) use (&$alojarse) {
+            if (str_contains($r->url(), 'alojarse.cl')) {
+                $alojarse++;
+
+                return Http::response(['resultados' => []]);
+            }
+            throw new \Illuminate\Http\Client\ConnectionException('cURL error 28: Connection timed out');
+        });
+
+        $this->artisan('registro:importar')->expectsOutputToContain('no responde')->assertSuccessful();
+        $this->assertSame(0, $alojarse);
+        $a = DB::table('registro_fichas')->where('registro_id', '1')->first();
+        $this->assertSame(['pendiente', 0], [$a->estado, (int) $a->intentos], 'la ficha sigue en cola, sin intento');
+        $this->assertSame('error', DB::table('registro_fichas')->where('registro_id', '2')->value('estado'), 'mientras no hay conexión no se toca');
+    }
+
+    public function test_al_volver_la_conexion_reencola_las_que_fallaron_por_ella(): void
+    {
+        config(['registro.pausa_ms' => 0, 'registro.geocodificar' => false, 'registro.tipos' => ['1' => 'Alojamiento']]);
+        $fila = fn (string $id, string $error, int $intentos) => ['registro_id' => $id, 'tipo' => '1', 'url' => "https://serviciosturisticos.sernatur.cl/$id-a", 'estado' => 'error', 'error' => $error, 'intentos' => $intentos, 'created_at' => now(), 'updated_at' => now()];
+        DB::table('registro_fichas')->insert([$fila('1', 'La ficha respondió 0', 5), $fila('2', 'La ficha respondió 500', 5)]);
+        Http::fake(fn (Request $r) => str_contains($r->url(), 'resultado.php') ? Http::response('<html>0 Servicios</html>') : Http::response('<html>ok</html>'));
+
+        $this->artisan('registro:importar', ['--solo-listado' => true])->assertSuccessful();
+        $a = DB::table('registro_fichas')->where('registro_id', '1')->first();
+        $this->assertSame(['pendiente', 0, null], [$a->estado, (int) $a->intentos, $a->error]);
+        $this->assertSame('error', DB::table('registro_fichas')->where('registro_id', '2')->value('estado'), 'los otros errores no se tocan');
+    }
+
     public function test_sin_secreto_no_envia(): void
     {
         config(['registro.alojarse.secreto' => null]);
+        Http::fake(['serviciosturisticos.sernatur.cl/*' => Http::response('ok')]);
         $this->expectException(\RuntimeException::class);
         $this->artisan('registro:importar', ['--probar' => true]);
     }

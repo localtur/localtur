@@ -42,6 +42,10 @@ Estado al 2026-11-06: pausado para trabajar en alojarse.cl. Respuestas al usuari
   disco libre, avance de listados, últimas 60 líneas de registro.log) y corre `probar`, `reencolar_fotos`, `reencolar_limite`.
   Lo llama la función `importadorRegistro` de Base44 (solo admin) → Admin → Herramientas SEO → «Importador del registro».
 - 2026-12-12: **la vigencia del registro es solo informativa** (decisión del dueño: alojarse.cl no es autoridad). alojarse crea y publica también las fichas «no vigentes» y guarda `registro_vigente` en el aviso. `php artisan registro:importar --reencolar-no-vigentes` (o el botón del panel, acción `reencolar_no_vigentes`) vuelve a poner en cola las que antes quedaron como `no_vigente`.
+- 2026-12-14: **sin conexión con el registro** (desde el 7-dic el sitio del registro no respondía desde Hostinger: «respuesta 0» en todo).
+  Cada pasada prueba primero el registro (`registroResponde`); si no responde, no toca ninguna ficha y sigue en la próxima tanda.
+  Un corte a mitad de pasada (`RegistroSinConexion`) deja la ficha en cola sin sumar intento. Cuando vuelve, las fichas con error
+  «La ficha respondió 0» vuelven solas a la cola. `--probar` (botón del panel) muestra también si el registro responde.
 - Las fotos NO se atribuyen a SERNATUR: son del negocio, publicadas en su inscripción. Sin fotos → ilustraciones propias.
 - Tablas de control: registro_fichas, registro_fotos, registro_geocodigos (OSM Nominatim, 1/s), registro_listados.
 

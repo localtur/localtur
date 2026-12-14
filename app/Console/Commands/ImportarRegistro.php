@@ -7,6 +7,7 @@ use App\Registro\Geocodificador;
 use App\Registro\AlmacenFotos;
 use App\Registro\OptimizadorFotos;
 use App\Registro\Parser;
+use App\Registro\RegistroSinConexion;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -55,6 +56,9 @@ class ImportarRegistro extends Command
 
     private float $limite;
 
+    /** Último fallo de conexión con el registro (para el registro y el panel). */
+    private string $ultimoFallo = '';
+
     private array $cuenta = ['paginas' => 0, 'nuevas' => 0, 'leidas' => 0, 'enviadas' => 0, 'sin_cambios' => 0, 'fotos_subidas' => 0, 'fotos_descartadas' => 0, 'errores' => 0, 'limite' => 0];
 
     public function handle(): int
@@ -70,6 +74,8 @@ class ImportarRegistro extends Command
         $this->limite = microtime(true) + 60 * ((int) $this->option('minutos') ?: $cfg['minutos_max']);
 
         if ($this->option('probar')) {
+            [$ok, $detalle] = $this->registroResponde();
+            $ok ? $this->info("Registro público: OK ($detalle)") : $this->error("Registro público: NO RESPONDE desde este servidor ($detalle)");
             $r = $this->alojarse->estado();
             $this->info('Conexión con alojarse: ' . json_encode($r, JSON_UNESCAPED_UNICODE));
             if ($cfg['fotos']['destino'] === 'hostinger') {
@@ -116,6 +122,23 @@ class ImportarRegistro extends Command
         }
         $tipos = array_values(array_diff($tipos, $cfg['excluidos']));
 
+        // 2026-12-14: desde el 7-dic el registro no respondía desde Hostinger y cada tanda gastaba su tiempo esperando y marcaba
+        // fichas con error («respondió 0»), que tras 5 intentos ya no se reintentaban. Ahora se prueba primero: si no responde,
+        // no se toca ninguna ficha y se sigue en la próxima tanda. Cuando vuelve, las que fallaron por eso vuelven a la cola.
+        [$ok, $detalle] = $this->registroResponde();
+        if (! $ok) {
+            $this->warn("El registro público no responde desde este servidor ($detalle). No se marca ninguna ficha; se reintenta en la próxima tanda.");
+            $this->line(now('America/Santiago')->format('Y-m-d H:i') . ' · sin conexión con el registro');
+            $this->resumenEstados();
+
+            return self::SUCCESS;
+        }
+        $n = DB::table('registro_fichas')->where('estado', 'error')->where('error', 'like', 'La ficha respondió 0%')
+            ->update(['estado' => 'pendiente', 'intentos' => 0, 'error' => null, 'updated_at' => now()]);
+        if ($n) {
+            $this->info("$n fichas que fallaron por falta de conexión volvieron a la cola.");
+        }
+
         $this->listar($tipos, (int) ($this->option('paginas') ?: $cfg['paginas_por_noche']));
         if (! $this->option('solo-listado')) {
             $this->leerFichas($tipos, (int) ($this->option('fichas') ?: $cfg['fichas_por_noche']));
@@ -146,6 +169,11 @@ class ImportarRegistro extends Command
                 $url = $cfg['base'] . '/resultado.php?' . http_build_query(['page' => $pagina, 'nombre' => '', 'tipo_servicio' => $tipo, 'comuna_nombre' => '']);
                 [$estado, $html] = $this->leer($url);
                 $this->cuenta['paginas']++;
+                if ($estado === 0) {
+                    $this->warn("Listado tipo $tipo página $pagina: sin conexión con el registro ({$this->ultimoFallo}); se deja para la próxima tanda.");
+
+                    return;
+                }
                 if ($estado !== 200) {
                     $this->warn("Listado tipo $tipo página $pagina: respuesta $estado; se retoma otro día.");
                     break;
@@ -205,6 +233,9 @@ class ImportarRegistro extends Command
                     continue;
                 }
                 $lote[$item['id']] = ['item' => $item, 'huella' => $huella];
+            } catch (RegistroSinConexion $e) {
+                $this->warn("Sin conexión con el registro ({$e->getMessage()}); la ficha {$ficha->registro_id} sigue en cola y se sigue en la próxima tanda.");
+                break;
             } catch (Throwable $e) {
                 $this->marcarError($ficha->registro_id, $e->getMessage());
             }
@@ -232,6 +263,9 @@ class ImportarRegistro extends Command
             DB::table('registro_fichas')->where('id', $ficha->id)->update(['estado' => 'no_encontrada', 'revisado_at' => now(), 'updated_at' => now()]);
 
             return null;
+        }
+        if ($estado === 0) {
+            throw new RegistroSinConexion($this->ultimoFallo ?: 'sin respuesta');
         }
         if ($estado !== 200) {
             throw new \RuntimeException("La ficha respondió $estado");
@@ -472,7 +506,9 @@ class ImportarRegistro extends Command
             $r = Http::withHeaders(['User-Agent' => config('registro.agente')])->timeout(40)
                 ->retry(2, 3000, fn ($e) => ! ($e instanceof \Illuminate\Http\Client\RequestException) || $e->response->serverError(), throw: false)
                 ->get($url);
-        } catch (Throwable) {
+        } catch (Throwable $e) {
+            $this->ultimoFallo = mb_substr($e->getMessage(), 0, 160);
+
             return [0, ''];
         }
         $cuerpo = $r->body();
@@ -486,6 +522,18 @@ class ImportarRegistro extends Command
         }
 
         return [$r->status(), $cuerpo];
+    }
+
+    /** ¿Responde el registro público desde este servidor? [ok, detalle] (una sola petición, sin reintentos). */
+    private function registroResponde(): array
+    {
+        try {
+            $r = Http::withHeaders(['User-Agent' => config('registro.agente')])->timeout(20)->get(rtrim(config('registro.base'), '/') . '/');
+
+            return [$r->status() < 500, 'respuesta ' . $r->status()];
+        } catch (Throwable $e) {
+            return [false, mb_substr($e->getMessage(), 0, 160)];
+        }
     }
 
     private function hayTiempo(): bool
