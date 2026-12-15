@@ -584,6 +584,8 @@ class ImportarRegistro extends Command
         }
         $cfg = config('registro.planilla');
         $huellas = DB::table('registro_planilla')->pluck('huella', 'numero')->all();
+        // Bajas pedidas por el negocio (2026-12-15): esas filas no se vuelven a cargar aunque cambie la planilla
+        $bajas = DB::table('registro_planilla')->where('estado', 'baja')->pluck('numero')->flip()->all();
         $nuevas = $cambiadas = $leidas = 0;
         $buffer = [];
         $guardar = function () use (&$buffer) {
@@ -594,6 +596,9 @@ class ImportarRegistro extends Command
         };
         foreach (Planilla::filas($archivo, $cfg['hoja'], $cfg['tipos']) as $f) {
             $leidas++;
+            if (isset($bajas[$f['numero']])) {
+                continue;
+            }
             $h = sha1(json_encode($f));
             if (($huellas[$f['numero']] ?? null) === $h) {
                 continue;
@@ -613,7 +618,7 @@ class ImportarRegistro extends Command
             $slug = preg_replace('/^\d+-/', '', basename((string) $w->url));
             $web[$w->tipo . '|' . $slug][] = $w;
         }
-        $filas = DB::table('registro_planilla')->whereNotIn('estado', ['excluido'])->get(['id', 'numero', 'tipo', 'nombre', 'comuna', 'vigente', 'fecha_registro', 'estado', 'web_id']);
+        $filas = DB::table('registro_planilla')->whereNotIn('estado', ['excluido', 'baja'])->get(['id', 'numero', 'tipo', 'nombre', 'comuna', 'vigente', 'fecha_registro', 'estado', 'web_id']);
         $porNombre = [];
         foreach ($filas as $f) {
             $porNombre[$f->tipo . '|' . Str::slug($f->nombre)][] = $f->id;

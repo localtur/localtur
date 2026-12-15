@@ -57,6 +57,9 @@ Estado al 2026-11-06: pausado para trabajar en alojarse.cl. Respuestas al usuari
   **Decisión del dueño (2026-12-14): no se usa el sitio web del registro** (`registro.web` = REGISTRO_LEER_WEB, por defecto false):
   las tandas solo cargan y envían la planilla; los avisos sin fotos usan las ilustraciones propias. Las fichas web ya leídas
   (registro_fichas) sirven solo para emparejar IDs.
+- 2026-12-15: **bajas pedidas por el negocio**: panel `accion: 'baja'` con `numero` → la fila de `registro_planilla` queda en
+  estado `baja`, sin teléfono/correo/dirección, y `cargarPlanilla` la salta aunque cambie el archivo (si no existía, se crea la marca).
+  Lo llama `importadorRegistro` de alojarse (Admin → Importador del registro → «Baja pedida por el negocio»). Primer caso: N° 78710.
 - Las fotos NO se atribuyen a SERNATUR: son del negocio, publicadas en su inscripción. Sin fotos → ilustraciones propias.
 - Tablas de control: registro_fichas, registro_fotos, registro_geocodigos (OSM Nominatim, 1/s), registro_listados.
 

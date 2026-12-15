@@ -12,7 +12,9 @@ use Illuminate\Support\Facades\DB;
  * Estado y acciones del importador del registro para el admin de alojarse.cl (2026-12-06: «evitar SSH y terminal»).
  * alojarse.cl (función importadorRegistro de Base44, solo admin) llama aquí con el mismo secreto compartido que usa el
  * importador (x-cron-secret = ALOJARSE_CRON_SECRET). Sin el secreto correcto responde 403.
- * Acciones: estado (por defecto), probar (conexión y fotos), reencolar_fotos, reencolar_limite, reencolar_no_vigentes.
+ * Acciones: estado (por defecto), probar (conexión y fotos), reencolar_fotos, reencolar_limite, reencolar_no_vigentes,
+ * baja { numero } (2026-12-15): el negocio pidió salir; la fila queda en estado «baja», sin datos de contacto, y no se
+ * vuelve a cargar ni a enviar aunque cambie la planilla.
  */
 class RegistroPanelController
 {
@@ -30,11 +32,35 @@ class RegistroPanelController
 
             return response()->json(['ok' => true, 'salida' => trim(Artisan::output())]);
         }
+        if ($accion === 'baja') {
+            return response()->json($this->baja((string) $request->input('numero', '')));
+        }
         if ($accion !== 'estado') {
             return response()->json(['error' => 'Acción desconocida'], 400);
         }
 
         return response()->json($this->estado());
+    }
+
+    private function baja(string $numero): array
+    {
+        $numero = preg_replace('/\D/', '', $numero);
+        if ($numero === '') {
+            return ['error' => 'Falta el número de registro'];
+        }
+        $fila = DB::table('registro_planilla')->where('numero', $numero)->first();
+        $datos = ['estado' => 'baja', 'telefono' => null, 'email' => null, 'direccion' => null, 'error' => 'Baja pedida por el negocio', 'updated_at' => now()];
+        if ($fila) {
+            DB::table('registro_planilla')->where('id', $fila->id)->update($datos);
+        } else {
+            // Aún no está en la planilla cargada: se deja la marca para que no entre cuando se cargue
+            DB::table('registro_planilla')->insert($datos + ['numero' => $numero, 'tipo' => '', 'nombre' => '', 'created_at' => now()]);
+        }
+
+        return [
+            'ok' => true, 'numero' => $numero, 'estaba' => (bool) $fila, 'estado_anterior' => $fila->estado ?? null,
+            'nombre' => $fila->nombre ?? '', 'comuna' => $fila->comuna ?? '', 'aviso_id' => $fila->aviso_id ?? null, 'entidad' => $fila->entidad ?? null,
+        ];
     }
 
     private function estado(): array
