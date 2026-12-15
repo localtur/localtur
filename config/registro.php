@@ -16,6 +16,26 @@ return [
     ],
     'excluidos' => ['6', '8'],
 
+    // Planilla descargable del registro (portal de servicios turísticos → Recursos). Se sube al servidor con este nombre y el
+    // importador la carga sola cuando cambia el archivo (2026-12-14). Nombres de «Tipo de Servicio» → código tipo_servicio.
+    'planilla' => [
+        'archivo' => env('REGISTRO_PLANILLA', storage_path('app/private/registro-planilla.xlsx')),
+        'hoja' => 'Registro Público Descargable',
+        'tipos' => [
+            'alojamiento turistico' => '1', 'restaurantes y similares' => '2', 'tour operador' => '18', 'turismo aventura' => '13',
+            'guias de turismo' => '16', 'agencia de viajes' => '3', 'transporte de pasajeros por via maritima' => '5',
+            'arriendo de vehiculos' => '10', 'servicios culturales' => '12', 'servicios de esparcimiento' => '14',
+            'servicios de produccion artesanal' => '15', 'servicios deportivos' => '17', 'transporte de pasajeros via terrestre' => '19',
+            'servicios de souvenir' => '22', 'transporte de pasajeros por via aerea' => '6', 'transporte de pasajeros por ferrocarril' => '8',
+        ],
+        // Orden de envío: primero lo que más buscan los viajeros; guías (lista privada) al final
+        'orden' => ['1', '2', '18', '13', '3', '14', '12', '17', '10', '5', '19', '15', '22', '16'],
+    ],
+
+    // Lectura del sitio web del registro (listado y fichas, con fotos). 2026-12-14, decisión del dueño: APAGADA; la fuente es
+    // la planilla descargable y los avisos sin fotos usan las ilustraciones propias. REGISTRO_LEER_WEB=true la vuelve a encender.
+    'web' => (bool) env('REGISTRO_LEER_WEB', false),
+
     'agente' => 'AlojarseImportador/1.0 (+https://alojarse.cl)',
     'pausa_ms' => (int) env('REGISTRO_PAUSA_MS', 1500),      // entre peticiones al registro (ser amables)
     'fichas_por_noche' => (int) env('REGISTRO_FICHAS_POR_NOCHE', 1500),
