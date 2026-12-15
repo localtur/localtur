@@ -7,6 +7,7 @@ use App\Registro\Geocodificador;
 use App\Registro\AlmacenFotos;
 use App\Registro\OptimizadorFotos;
 use App\Registro\Parser;
+use App\Registro\Planilla;
 use App\Registro\RegistroSinConexion;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -40,7 +41,9 @@ class ImportarRegistro extends Command
         {--probar : Probar la conexión con alojarse y terminar}
         {--reencolar-limite : Vuelve a poner en cola las fichas que fallaron solo por el límite de peticiones de Base44}
         {--reencolar-fotos : Vuelve a poner en cola los avisos enviados sin fotos (cuando se activa REGISTRO_SUBIR_FOTOS)}
-        {--reencolar-no-vigentes : Vuelve a poner en cola las fichas «no vigentes» que alojarse no copió antes del 12-dic-2026}';
+        {--reencolar-no-vigentes : Vuelve a poner en cola las fichas «no vigentes» que alojarse no copió antes del 12-dic-2026}
+        {--cargar-planilla= : Carga la planilla descargable del registro (xlsx o csv) desde esta ruta y termina}
+        {--planilla= : Máximo de filas de la planilla a enviar en esta pasada}';
 
     protected $description = 'Importa el registro de prestadores turísticos a alojarse.cl (con fotos optimizadas)';
 
@@ -59,7 +62,7 @@ class ImportarRegistro extends Command
     /** Último fallo de conexión con el registro (para el registro y el panel). */
     private string $ultimoFallo = '';
 
-    private array $cuenta = ['paginas' => 0, 'nuevas' => 0, 'leidas' => 0, 'enviadas' => 0, 'sin_cambios' => 0, 'fotos_subidas' => 0, 'fotos_descartadas' => 0, 'errores' => 0, 'limite' => 0];
+    private array $cuenta = ['planilla' => 0, 'paginas' => 0, 'nuevas' => 0, 'leidas' => 0, 'enviadas' => 0, 'sin_cambios' => 0, 'fotos_subidas' => 0, 'fotos_descartadas' => 0, 'errores' => 0, 'limite' => 0];
 
     public function handle(): int
     {
@@ -112,6 +115,12 @@ class ImportarRegistro extends Command
             return self::SUCCESS;
         }
 
+        if ($ruta = $this->option('cargar-planilla')) {
+            $this->cargarPlanilla((string) $ruta, true);
+
+            return self::SUCCESS;
+        }
+
         if ($id = $this->option('ficha')) {
             return $this->unaFicha((string) $id);
         }
@@ -125,23 +134,25 @@ class ImportarRegistro extends Command
         // 2026-12-14: desde el 7-dic el registro no respondía desde Hostinger y cada tanda gastaba su tiempo esperando y marcaba
         // fichas con error («respondió 0»), que tras 5 intentos ya no se reintentaban. Ahora se prueba primero: si no responde,
         // no se toca ninguna ficha y se sigue en la próxima tanda. Cuando vuelve, las que fallaron por eso vuelven a la cola.
+        // Planilla descargable (2026-12-14): si el archivo cambió desde la última carga, se carga antes de seguir
+        $this->cargarPlanillaSiCambio();
+
         [$ok, $detalle] = $this->registroResponde();
         if (! $ok) {
             $this->warn("El registro público no responde desde este servidor ($detalle). No se marca ninguna ficha; se reintenta en la próxima tanda.");
-            $this->line(now('America/Santiago')->format('Y-m-d H:i') . ' · sin conexión con el registro');
-            $this->resumenEstados();
-
-            return self::SUCCESS;
+        } else {
+            $n = DB::table('registro_fichas')->where('estado', 'error')->where('error', 'like', 'La ficha respondió 0%')
+                ->update(['estado' => 'pendiente', 'intentos' => 0, 'error' => null, 'updated_at' => now()]);
+            if ($n) {
+                $this->info("$n fichas que fallaron por falta de conexión volvieron a la cola.");
+            }
+            $this->listar($tipos, (int) ($this->option('paginas') ?: $cfg['paginas_por_noche']));
+            if (! $this->option('solo-listado')) {
+                $this->leerFichas($tipos, (int) ($this->option('fichas') ?: $cfg['fichas_por_noche']));
+            }
         }
-        $n = DB::table('registro_fichas')->where('estado', 'error')->where('error', 'like', 'La ficha respondió 0%')
-            ->update(['estado' => 'pendiente', 'intentos' => 0, 'error' => null, 'updated_at' => now()]);
-        if ($n) {
-            $this->info("$n fichas que fallaron por falta de conexión volvieron a la cola.");
-        }
-
-        $this->listar($tipos, (int) ($this->option('paginas') ?: $cfg['paginas_por_noche']));
-        if (! $this->option('solo-listado')) {
-            $this->leerFichas($tipos, (int) ($this->option('fichas') ?: $cfg['fichas_por_noche']));
+        if (! $this->option('solo-listado') && ! $this->option('tipo')) {
+            $this->enviarPlanilla((int) ($this->option('planilla') ?: 1000));
         }
 
         $this->line(now('America/Santiago')->format('Y-m-d H:i') . ' · fin de la pasada');
@@ -389,8 +400,20 @@ class ImportarRegistro extends Command
     }
 
     /** Envía un lote a alojarse y anota el resultado de cada ficha. */
-    private function enviar(array $lote): bool
+    /**
+     * Envía un lote a alojarse. $guardar($id, $resultado, $l) y $fallo($id, $mensaje) permiten usarlo con otra tabla
+     * (filas de la planilla); por defecto actualizan registro_fichas.
+     */
+    private function enviar(array $lote, ?\Closure $guardar = null, ?\Closure $fallo = null): bool
     {
+        $fallo ??= fn (string $id, string $m) => $this->marcarError($id, $m);
+        $guardar ??= function (string $id, array $res, array $l) {
+            DB::table('registro_fichas')->where('registro_id', $id)->update([
+                'estado' => $res['estado'] ?? 'enviado', 'entidad' => $res['entidad'] ?? null, 'aviso_id' => $res['aviso_id'] ?? null,
+                'huella' => $l['huella'], 'fotos' => count($l['item']['fotos']), 'intentos' => 0, 'error' => null,
+                'revisado_at' => now(), 'updated_at' => now(),
+            ]);
+        };
         if ($this->option('simular')) {
             foreach ($lote as $id => $l) {
                 $this->line("[simulado] $id {$l['item']['nombre']} · " . count($l['item']['fotos']) . ' fotos');
@@ -409,7 +432,7 @@ class ImportarRegistro extends Command
                 return false;
             }
             foreach (array_keys($lote) as $id) {
-                $this->marcarError((string) $id, $e->getMessage());
+                $fallo((string) $id, $e->getMessage());
             }
             $this->warn($e->getMessage());
 
@@ -429,15 +452,11 @@ class ImportarRegistro extends Command
 
                     continue;
                 }
-                $this->marcarError($id, $res['error'] ?? 'error en alojarse');
+                $fallo($id, $res['error'] ?? 'error en alojarse');
 
                 continue;
             }
-            DB::table('registro_fichas')->where('registro_id', $id)->update([
-                'estado' => $res['estado'] ?? 'enviado', 'entidad' => $res['entidad'] ?? null, 'aviso_id' => $res['aviso_id'] ?? null,
-                'huella' => $lote[$id]['huella'], 'fotos' => count($lote[$id]['item']['fotos']), 'intentos' => 0, 'error' => null,
-                'revisado_at' => now(), 'updated_at' => now(),
-            ]);
+            $guardar($id, $res, $lote[$id]);
             $this->cuenta['enviadas']++;
         }
         if ($espera !== null) {
@@ -524,13 +543,184 @@ class ImportarRegistro extends Command
         return [$r->status(), $cuerpo];
     }
 
+    // ——— Planilla descargable del registro (2026-12-14) ———
+
+    private function estadoPlanillaRuta(): string
+    {
+        return storage_path('app/private/registro-planilla.estado.json');
+    }
+
+    /** Carga la planilla configurada si el archivo es nuevo o cambió (tamaño o fecha) desde la última carga. */
+    private function cargarPlanillaSiCambio(): void
+    {
+        $archivo = (string) config('registro.planilla.archivo');
+        if (! is_file($archivo)) {
+            return;
+        }
+        $firma = filesize($archivo) . ':' . filemtime($archivo);
+        $estado = is_file($this->estadoPlanillaRuta()) ? json_decode((string) file_get_contents($this->estadoPlanillaRuta()), true) : null;
+        if (($estado['firma'] ?? '') !== $firma) {
+            $this->cargarPlanilla($archivo, false, $firma);
+        }
+    }
+
+    /**
+     * Guarda las filas (nuevas o cambiadas) y decide qué enviar: se emparejan con su ficha web por tipo y nombre (si es única),
+     * se saltan las ya copiadas desde la web, y de cada negocio inscrito varias veces se envía solo la mejor fila
+     * (vigente y más reciente); las demás quedan como «duplicado».
+     */
+    private function cargarPlanilla(string $archivo, bool $mostrar, ?string $firma = null): array
+    {
+        if (! is_file($archivo)) {
+            $this->error("No se encontró la planilla en $archivo");
+
+            return [];
+        }
+        $cfg = config('registro.planilla');
+        $huellas = DB::table('registro_planilla')->pluck('huella', 'numero')->all();
+        $nuevas = $cambiadas = $leidas = 0;
+        $buffer = [];
+        $guardar = function () use (&$buffer) {
+            if ($buffer) {
+                DB::table('registro_planilla')->upsert($buffer, ['numero'], ['tipo', 'nombre', 'clase', 'region', 'comuna', 'localidad', 'direccion', 'telefono', 'email', 'vigente', 'fecha_registro', 'huella', 'estado', 'intentos', 'error', 'updated_at']);
+                $buffer = [];
+            }
+        };
+        foreach (Planilla::filas($archivo, $cfg['hoja'], $cfg['tipos']) as $f) {
+            $leidas++;
+            $h = sha1(json_encode($f));
+            if (($huellas[$f['numero']] ?? null) === $h) {
+                continue;
+            }
+            isset($huellas[$f['numero']]) ? $cambiadas++ : $nuevas++;
+            $excluido = $f['tipo'] === '' || in_array($f['tipo'], config('registro.excluidos'), true);
+            $buffer[] = $f + ['huella' => $h, 'estado' => $excluido ? 'excluido' : 'pendiente', 'intentos' => 0, 'error' => null, 'created_at' => now(), 'updated_at' => now()];
+            if (count($buffer) >= 500) {
+                $guardar();
+            }
+        }
+        $guardar();
+
+        // Ficha web por tipo + nombre: solo si el par es único en las dos listas
+        $web = [];
+        foreach (DB::table('registro_fichas')->select('registro_id', 'tipo', 'url', 'estado')->cursor() as $w) {
+            $slug = preg_replace('/^\d+-/', '', basename((string) $w->url));
+            $web[$w->tipo . '|' . $slug][] = $w;
+        }
+        $filas = DB::table('registro_planilla')->whereNotIn('estado', ['excluido'])->get(['id', 'numero', 'tipo', 'nombre', 'comuna', 'vigente', 'fecha_registro', 'estado', 'web_id']);
+        $porNombre = [];
+        foreach ($filas as $f) {
+            $porNombre[$f->tipo . '|' . Str::slug($f->nombre)][] = $f->id;
+        }
+        $cambios = [];
+        foreach ($filas as $f) {
+            $k = $f->tipo . '|' . Str::slug($f->nombre);
+            $w = (count($web[$k] ?? []) === 1 && count($porNombre[$k]) === 1) ? $web[$k][0] : null;
+            $cambios[$f->id] = ['web_id' => $w?->registro_id];
+            if ($w && $f->estado === 'pendiente' && in_array($w->estado, ['creado', 'actualizado', 'protegido'], true)) {
+                $cambios[$f->id]['estado'] = 'en_web';
+            }
+        }
+        // Inscripciones repetidas del mismo negocio: se queda la vigente y más reciente
+        $grupos = [];
+        foreach ($filas as $f) {
+            $grupos[Planilla::claveNegocio($f)][] = $f;
+        }
+        foreach ($grupos as $g) {
+            if (count($g) < 2) {
+                continue;
+            }
+            usort($g, fn ($a, $b) => [(int) $b->vigente, (string) $b->fecha_registro, (int) $b->numero] <=> [(int) $a->vigente, (string) $a->fecha_registro, (int) $a->numero]);
+            foreach (array_slice($g, 1) as $f) {
+                if ($f->estado === 'pendiente' && ($cambios[$f->id]['estado'] ?? 'pendiente') === 'pendiente') {
+                    $cambios[$f->id]['estado'] = 'duplicado';
+                }
+            }
+        }
+        foreach (array_chunk($cambios, 500, true) as $parte) {
+            foreach ($parte as $id => $c) {
+                DB::table('registro_planilla')->where('id', $id)->update($c);
+            }
+        }
+
+        $porEstado = DB::table('registro_planilla')->select('estado', DB::raw('count(*) as n'))->groupBy('estado')->pluck('n', 'estado')->all();
+        $resumen = ['archivo' => basename($archivo), 'cargada_at' => now('America/Santiago')->toIso8601String(), 'leidas' => $leidas, 'nuevas' => $nuevas, 'cambiadas' => $cambiadas, 'por_estado' => $porEstado, 'firma' => $firma];
+        @mkdir(dirname($this->estadoPlanillaRuta()), 0775, true);
+        file_put_contents($this->estadoPlanillaRuta(), json_encode($resumen, JSON_UNESCAPED_UNICODE));
+        $this->info("Planilla cargada: $leidas filas ($nuevas nuevas, $cambiadas con cambios). Por estado: " . json_encode($porEstado, JSON_UNESCAPED_UNICODE));
+
+        return $resumen;
+    }
+
+    /** Envía a alojarse las filas pendientes de la planilla, por lotes y con las mismas pausas que las fichas. */
+    private function enviarPlanilla(int $max): void
+    {
+        $cfg = config('registro');
+        $orden = array_flip($cfg['planilla']['orden']);
+        $filas = DB::table('registro_planilla')
+            ->where(fn ($q) => $q->where('estado', 'pendiente')->orWhere(fn ($q) => $q->where('estado', 'error')->where('intentos', '<', 5)))
+            ->get()
+            ->sortBy(fn ($f) => [($orden[$f->tipo] ?? 99), $f->vigente ? 0 : 1, $f->id])
+            ->take($max);
+        if ($filas->isEmpty()) {
+            return;
+        }
+        $urlsWeb = DB::table('registro_fichas')->whereIn('registro_id', $filas->pluck('web_id')->filter()->all())->pluck('url', 'registro_id');
+        $numeroDe = [];
+        $guardar = function (string $id, array $res, array $l) use (&$numeroDe) {
+            DB::table('registro_planilla')->where('numero', $numeroDe[$id])->update([
+                'estado' => in_array($res['estado'] ?? '', ['excluido', 'invalido'], true) ? 'excluido' : 'enviado',
+                'entidad' => $res['entidad'] ?? null, 'aviso_id' => $res['aviso_id'] ?? null, 'enviada_huella' => $l['huella'],
+                // El contacto ya quedó guardado en privado en alojarse: aquí no se conserva
+                'telefono' => null, 'email' => null, 'intentos' => 0, 'error' => null, 'updated_at' => now(),
+            ]);
+            $this->cuenta['planilla']++;
+        };
+        $fallo = function (string $id, string $m) use (&$numeroDe) {
+            $this->cuenta['errores']++;
+            DB::table('registro_planilla')->where('numero', $numeroDe[$id])->update(['estado' => 'error', 'error' => mb_substr($m, 0, 250), 'intentos' => DB::raw('intentos + 1'), 'updated_at' => now()]);
+        };
+        $lote = [];
+        $fallos = 0;
+        foreach ($filas as $f) {
+            if (! $this->hayTiempo()) {
+                break;
+            }
+            $id = $f->web_id ?: 'P' . $f->numero;
+            $numeroDe[$id] = $f->numero;
+            $lote[$id] = ['huella' => $f->huella, 'item' => [
+                'id' => $id, 'numero' => $f->numero, 'tipo' => $f->tipo, 'url' => $f->web_id ? (string) ($urlsWeb[$f->web_id] ?? '') : '',
+                'nombre' => $f->nombre, 'clasificacion' => (string) $f->clase, 'region' => (string) $f->region, 'comuna' => (string) $f->comuna,
+                'localidad' => (string) ($f->localidad ?: $f->comuna), 'direccion' => (string) $f->direccion,
+                'telefono' => (string) $f->telefono, 'email' => (string) $f->email, 'lat' => null, 'lng' => null,
+                'vigente' => $f->vigente === null ? null : (bool) $f->vigente,
+                // Sin fotos en la planilla: «incompletas» para que alojarse no borre las que ya tiene el aviso
+                'fotos' => [], 'fotos_completas' => false,
+            ]];
+            if (count($lote) >= $cfg['alojarse']['lote']) {
+                $fallos = $this->enviar($lote, $guardar, $fallo) ? 0 : $fallos + 1;
+                $lote = [];
+                $this->dormir((int) $cfg['alojarse']['pausa_lote_s']);
+                if ($fallos >= 3) {
+                    $this->error('alojarse no responde; la planilla sigue en la próxima tanda.');
+
+                    return;
+                }
+            }
+        }
+        if ($lote) {
+            $this->enviar($lote, $guardar, $fallo);
+        }
+    }
+
     /** ¿Responde el registro público desde este servidor? [ok, detalle] (una sola petición, sin reintentos). */
     private function registroResponde(): array
     {
         try {
             $r = Http::withHeaders(['User-Agent' => config('registro.agente')])->timeout(20)->get(rtrim(config('registro.base'), '/') . '/');
 
-            return [$r->status() < 500, 'respuesta ' . $r->status()];
+            // 403/429 también es «no responde»: el sitio rechaza a este servidor y no sirve seguir pidiendo fichas
+            return [$r->successful() || $r->redirect(), 'respuesta ' . $r->status()];
         } catch (Throwable $e) {
             return [false, mb_substr($e->getMessage(), 0, 160)];
         }
@@ -545,5 +735,9 @@ class ImportarRegistro extends Command
     {
         $filas = DB::table('registro_fichas')->select('estado', DB::raw('count(*) as n'))->groupBy('estado')->pluck('n', 'estado')->all();
         $this->line('Fichas por estado: ' . json_encode($filas, JSON_UNESCAPED_UNICODE));
+        $p = DB::table('registro_planilla')->select('estado', DB::raw('count(*) as n'))->groupBy('estado')->pluck('n', 'estado')->all();
+        if ($p) {
+            $this->line('Planilla por estado: ' . json_encode($p, JSON_UNESCAPED_UNICODE));
+        }
     }
 }

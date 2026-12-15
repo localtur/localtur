@@ -46,6 +46,14 @@ Estado al 2026-11-06: pausado para trabajar en alojarse.cl. Respuestas al usuari
   Cada pasada prueba primero el registro (`registroResponde`); si no responde, no toca ninguna ficha y sigue en la próxima tanda.
   Un corte a mitad de pasada (`RegistroSinConexion`) deja la ficha en cola sin sumar intento. Cuando vuelve, las fichas con error
   «La ficha respondió 0» vuelven solas a la cola. `--probar` (botón del panel) muestra también si el registro responde.
+- 2026-12-14: **planilla descargable del registro** (portal de servicios turísticos → Recursos, «Registro público descargable»,
+  xlsx ~45.600 filas, 20 MB; personas naturales vienen como «Dato protegido»). Se sube al servidor como
+  `storage/app/private/registro-planilla.xlsx` (REGISTRO_PLANILLA) y cada tanda la carga sola si el archivo cambió (~3 min), o a mano
+  `--cargar-planilla=ruta`. Tabla `registro_planilla` (App\Registro\Planilla). El «Número de Registro» NO es el ID de la ficha web:
+  se empareja por tipo + nombre (slug de la URL) si es único → se envía con el ID web; si no, con ID `P<número>` y `numero`.
+  Duplicados del mismo negocio (grupo + nombre sin plurales + comuna) → solo la fila vigente y más reciente. Las ya copiadas
+  desde la web → `en_web`. Se envía sin fotos (`fotos_completas=false`) ni coordenadas, primero alojamientos y guías al final;
+  teléfono y correo se borran de la tabla al enviarse. alojarse.cl guarda `registro_numero` y no reemplaza un ID web por uno «P».
 - Las fotos NO se atribuyen a SERNATUR: son del negocio, publicadas en su inscripción. Sin fotos → ilustraciones propias.
 - Tablas de control: registro_fichas, registro_fotos, registro_geocodigos (OSM Nominatim, 1/s), registro_listados.
 

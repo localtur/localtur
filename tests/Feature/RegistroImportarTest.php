@@ -324,6 +324,73 @@ class RegistroImportarTest extends TestCase
         $this->assertSame('error', DB::table('registro_fichas')->where('registro_id', '2')->value('estado'), 'los otros errores no se tocan');
     }
 
+    /** Planilla xlsx como la descargable del registro (hoja de notas primero y encabezados con espacios). */
+    private function planillaXlsx(array $filas): string
+    {
+        $ruta = sys_get_temp_dir() . '/planilla-' . uniqid() . '.xlsx';
+        $w = new \OpenSpout\Writer\XLSX\Writer();
+        $w->openToFile($ruta);
+        $w->getCurrentSheet()->setName('Notas');
+        $w->addRow(\OpenSpout\Common\Entity\Row::fromValues(['Notas del registro']));
+        $w->addNewSheetAndMakeItCurrent()->setName('Registro Público Descargable');
+        $w->addRow(\OpenSpout\Common\Entity\Row::fromValues(['N°', 'Rut ', 'Región  ', 'Comuna  ', 'Localidad  ', 'Dirección ', 'Número de Registro  ', 'Tipo de Servicio ', 'Clase', 'Nombre Comercial ', 'Teléfono  ', 'EMAIL ', 'Vigencia ', 'Fecha Registro  ']));
+        foreach ($filas as $i => $f) {
+            $w->addRow(\OpenSpout\Common\Entity\Row::fromValues([(string) ($i + 1), 'Dato Protegido', ...$f]));
+        }
+        $w->close();
+
+        return $ruta;
+    }
+
+    public function test_planilla_se_carga_deduplica_y_se_envia_sin_el_sitio_del_registro(): void
+    {
+        config(['registro.pausa_ms' => 0, 'registro.geocodificar' => false, 'registro.alojarse.secreto' => 'sek', 'registro.alojarse.pausa_lote_s' => 0]);
+        DB::table('registro_fichas')->insert([
+            ['registro_id' => '26624', 'tipo' => '1', 'url' => 'https://serviciosturisticos.sernatur.cl/26624-cabanas-pukelahue', 'estado' => 'pendiente', 'created_at' => now(), 'updated_at' => now()],
+            ['registro_id' => '30001', 'tipo' => '2', 'url' => 'https://serviciosturisticos.sernatur.cl/30001-restaurant-vistamar', 'estado' => 'creado', 'created_at' => now(), 'updated_at' => now()],
+        ]);
+        $ar = 'Región de La Araucanía';
+        $ruta = $this->planillaXlsx([
+            [$ar, 'Curacautin', 'Curacautin (p)', 'Camino 1', '44377', 'Alojamiento turístico', 'Cabañas', 'CABAÑAS PUKELAHUE', '(56) 452222222', 'pukelahue@x.cl', 'Vigente', '2015-01-01'],
+            ['Región del Maule', 'Molina', 'Molina', 'Ruta 5', '14028', 'Alojamiento turístico', 'Cabañas', 'CABAÑAS LOS QUILLAYES', '0', 'Dato protegido', 'No Vigente', '2012-03-01'],
+            ['Región del Maule', 'Molina', 'Molina', 'Ruta 5', '64607', 'Alojamiento turístico', 'Cabañas', 'Cabaña los Quillayes', '(56) 75111111', 'quillayes@x.cl', 'No Vigente', '2020-05-01'],
+            [$ar, 'Pucón', 'Pucón', '', '5', 'Guías de Turismo', 'Guía local', 'Juan Pérez', 'Dato Protegido', 'Dato protegido', 'Vigente', '2019-01-01'],
+            [$ar, 'Temuco', 'Temuco', '', '6', 'Transporte de pasajeros por vía aérea', 'Aerotaxi', 'Aerotaxi Sur', '', '', 'Vigente', '2019-01-01'],
+            ['Región de Magallanes', 'Punta Arenas', 'Punta Arenas', '', '14118', 'Restaurantes y similares', 'Restaurante', 'RESTAURANT VISTAMAR', '', '', 'No Vigente', '2014-01-01'],
+        ]);
+
+        $this->artisan('registro:importar', ['--cargar-planilla' => $ruta])->assertSuccessful();
+        $estado = DB::table('registro_planilla')->pluck('estado', 'numero')->all();
+        $this->assertSame(['44377' => 'pendiente', '14028' => 'duplicado', '64607' => 'pendiente', '5' => 'pendiente', '6' => 'excluido', '14118' => 'en_web'], $estado);
+        $this->assertSame('26624', DB::table('registro_planilla')->where('numero', '44377')->value('web_id'), 'emparejada con su ficha web por tipo y nombre');
+        $this->assertNull(DB::table('registro_planilla')->where('numero', '5')->value('telefono'), '«Dato protegido» queda vacío');
+
+        $enviados = [];
+        Http::fake(function (Request $r) use (&$enviados) {
+            if (str_contains($r->url(), 'alojarse.cl')) {
+                $enviados = array_merge($enviados, $r['items']);
+
+                return Http::response(['resultados' => array_map(fn ($i) => ['id' => $i['id'], 'estado' => 'creado', 'aviso_id' => 'a' . $i['id'], 'entidad' => 'Cabin'], $r['items'])]);
+            }
+            throw new \Illuminate\Http\Client\ConnectionException('cURL error 28: Connection timed out');
+        });
+        $this->artisan('registro:importar')->assertSuccessful();
+
+        $porId = array_column($enviados, null, 'id');
+        $this->assertEqualsCanonicalizing(['26624', 'P64607', 'P5'], array_keys($porId));
+        $this->assertSame('44377', $porId['26624']['numero']);
+        $this->assertSame('https://serviciosturisticos.sernatur.cl/26624-cabanas-pukelahue', $porId['26624']['url']);
+        $this->assertSame(['Curacautin', 'pukelahue@x.cl', true, [], false], [$porId['26624']['localidad'], $porId['26624']['email'], $porId['26624']['vigente'], $porId['26624']['fotos'], $porId['26624']['fotos_completas']]);
+        $this->assertFalse($porId['P64607']['vigente']);
+        $f = DB::table('registro_planilla')->where('numero', '64607')->first();
+        $this->assertSame(['enviado', 'aP64607', null, null], [$f->estado, $f->aviso_id, $f->telefono, $f->email], 'el contacto no se conserva después de enviarlo');
+
+        // La misma planilla otra vez: nada cambia ni se reenvía
+        $this->artisan('registro:importar', ['--cargar-planilla' => $ruta])->expectsOutputToContain('0 nuevas, 0 con cambios')->assertSuccessful();
+        $this->assertSame('enviado', DB::table('registro_planilla')->where('numero', '64607')->value('estado'));
+        @unlink($ruta);
+    }
+
     public function test_sin_secreto_no_envia(): void
     {
         config(['registro.alojarse.secreto' => null]);

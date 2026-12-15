@@ -67,6 +67,12 @@ class RegistroPanelController
                 'descartadas' => (int) DB::table('registro_fotos')->where('descartada', true)->count(),
             ] + $this->espacio($f['dir']),
             'listados' => $listados,
+            // Planilla descargable del registro (2026-12-14): filas por estado y última carga
+            'planilla' => [
+                'archivo' => is_file((string) config('registro.planilla.archivo')),
+                'ultima_carga' => is_file($e = storage_path('app/private/registro-planilla.estado.json')) ? json_decode((string) file_get_contents($e), true) : null,
+                'por_estado' => DB::table('registro_planilla')->select('estado', DB::raw('count(*) as n'))->groupBy('estado')->pluck('n', 'estado'),
+            ],
             'registro' => $this->ultimasLineas(storage_path('logs/registro.log'), 60),
         ];
     }
