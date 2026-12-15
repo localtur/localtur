@@ -391,6 +391,37 @@ class RegistroImportarTest extends TestCase
         @unlink($ruta);
     }
 
+    public function test_baja_pedida_por_el_negocio_no_se_carga_ni_se_envia(): void
+    {
+        config(['registro.web' => false, 'registro.pausa_ms' => 0, 'registro.geocodificar' => false, 'registro.alojarse.secreto' => 'sek', 'registro.alojarse.pausa_lote_s' => 0]);
+        $fila = fn ($n, $nombre) => ['Región Metropolitana', 'Las Condes', 'Metropolitana', 'Puerta del Sol 80', $n, 'Agencia de viajes', 'Emisiva', $nombre, '2 3378 0400', 'front@x.cl', 'Vigente', '2024-02-20'];
+        // Baja antes de cargar la planilla: queda la marca
+        $this->postJson('/registro-panel', ['accion' => 'baja', 'numero' => '78710'], ['x-cron-secret' => 'sek'])->assertOk()->assertJson(['ok' => true, 'estaba' => false]);
+        $ruta = $this->planillaXlsx([$fila('78710', 'RESERVANDO'), $fila('11111', 'OTRA AGENCIA')]);
+        $this->artisan('registro:importar', ['--cargar-planilla' => $ruta])->assertSuccessful();
+        $b = DB::table('registro_planilla')->where('numero', '78710')->first();
+        $this->assertSame(['baja', '', null], [$b->estado, $b->nombre, $b->telefono], 'la fila dada de baja no se vuelve a cargar');
+        // Baja después de cargar: se borran los datos de contacto
+        $r = $this->postJson('/registro-panel', ['accion' => 'baja', 'numero' => '11111'], ['x-cron-secret' => 'sek'])->assertOk();
+        $r->assertJson(['estaba' => true, 'estado_anterior' => 'pendiente']);
+        $o = DB::table('registro_planilla')->where('numero', '11111')->first();
+        $this->assertSame(['baja', null, null], [$o->estado, $o->telefono, $o->email]);
+        $enviados = [];
+        Http::fake(function (Request $r) use (&$enviados) {
+            $enviados = array_merge($enviados, $r['items'] ?? []);
+
+            return Http::response(['resultados' => []]);
+        });
+        $this->artisan('registro:importar')->assertSuccessful();
+        $this->assertSame([], $enviados, 'nada de lo dado de baja se envía');
+        // Otra planilla con datos cambiados: siguen de baja
+        $ruta2 = $this->planillaXlsx([$fila('78710', 'RESERVANDO SPA'), $fila('11111', 'OTRA AGENCIA 2')]);
+        $this->artisan('registro:importar', ['--cargar-planilla' => $ruta2])->assertSuccessful();
+        $this->assertSame(['78710' => 'baja', '11111' => 'baja'], DB::table('registro_planilla')->pluck('estado', 'numero')->all());
+        @unlink($ruta);
+        @unlink($ruta2);
+    }
+
     public function test_sin_secreto_no_envia(): void
     {
         config(['registro.alojarse.secreto' => null]);
