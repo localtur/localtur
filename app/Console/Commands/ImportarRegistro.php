@@ -77,8 +77,12 @@ class ImportarRegistro extends Command
         $this->limite = microtime(true) + 60 * ((int) $this->option('minutos') ?: $cfg['minutos_max']);
 
         if ($this->option('probar')) {
-            [$ok, $detalle] = $this->registroResponde();
-            $ok ? $this->info("Registro público: OK ($detalle)") : $this->error("Registro público: NO RESPONDE desde este servidor ($detalle)");
+            if (! $cfg['web']) {
+                $this->info('Sitio del registro: no se usa (fuente: planilla descargable; REGISTRO_LEER_WEB=false)');
+            } else {
+                [$ok, $detalle] = $this->registroResponde();
+                $ok ? $this->info("Registro público: OK ($detalle)") : $this->error("Registro público: NO RESPONDE desde este servidor ($detalle)");
+            }
             $r = $this->alojarse->estado();
             $this->info('Conexión con alojarse: ' . json_encode($r, JSON_UNESCAPED_UNICODE));
             if ($cfg['fotos']['destino'] === 'hostinger') {
@@ -137,8 +141,10 @@ class ImportarRegistro extends Command
         // Planilla descargable (2026-12-14): si el archivo cambió desde la última carga, se carga antes de seguir
         $this->cargarPlanillaSiCambio();
 
-        [$ok, $detalle] = $this->registroResponde();
-        if (! $ok) {
+        [$ok, $detalle] = $cfg['web'] ? $this->registroResponde() : [false, ''];
+        if (! $cfg['web']) {
+            // Sitio del registro apagado (config registro.web): solo la planilla
+        } elseif (! $ok) {
             $this->warn("El registro público no responde desde este servidor ($detalle). No se marca ninguna ficha; se reintenta en la próxima tanda.");
         } else {
             $n = DB::table('registro_fichas')->where('estado', 'error')->where('error', 'like', 'La ficha respondió 0%')

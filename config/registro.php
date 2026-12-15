@@ -32,6 +32,10 @@ return [
         'orden' => ['1', '2', '18', '13', '3', '14', '12', '17', '10', '5', '19', '15', '22', '16'],
     ],
 
+    // Lectura del sitio web del registro (listado y fichas, con fotos). 2026-12-14, decisión del dueño: APAGADA; la fuente es
+    // la planilla descargable y los avisos sin fotos usan las ilustraciones propias. REGISTRO_LEER_WEB=true la vuelve a encender.
+    'web' => (bool) env('REGISTRO_LEER_WEB', false),
+
     'agente' => 'AlojarseImportador/1.0 (+https://alojarse.cl)',
     'pausa_ms' => (int) env('REGISTRO_PAUSA_MS', 1500),      // entre peticiones al registro (ser amables)
     'fichas_por_noche' => (int) env('REGISTRO_FICHAS_POR_NOCHE', 1500),

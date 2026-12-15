@@ -54,6 +54,9 @@ Estado al 2026-11-06: pausado para trabajar en alojarse.cl. Respuestas al usuari
   Duplicados del mismo negocio (grupo + nombre sin plurales + comuna) → solo la fila vigente y más reciente. Las ya copiadas
   desde la web → `en_web`. Se envía sin fotos (`fotos_completas=false`) ni coordenadas, primero alojamientos y guías al final;
   teléfono y correo se borran de la tabla al enviarse. alojarse.cl guarda `registro_numero` y no reemplaza un ID web por uno «P».
+  **Decisión del dueño (2026-12-14): no se usa el sitio web del registro** (`registro.web` = REGISTRO_LEER_WEB, por defecto false):
+  las tandas solo cargan y envían la planilla; los avisos sin fotos usan las ilustraciones propias. Las fichas web ya leídas
+  (registro_fichas) sirven solo para emparejar IDs.
 - Las fotos NO se atribuyen a SERNATUR: son del negocio, publicadas en su inscripción. Sin fotos → ilustraciones propias.
 - Tablas de control: registro_fichas, registro_fotos, registro_geocodigos (OSM Nominatim, 1/s), registro_listados.
 

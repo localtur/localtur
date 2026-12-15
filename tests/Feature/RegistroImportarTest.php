@@ -97,7 +97,7 @@ class RegistroImportarTest extends TestCase
 
     public function test_importa_y_envia_a_alojarse(): void
     {
-        config(['registro.pausa_ms' => 0, 'registro.geocodificar' => false, 'registro.alojarse.secreto' => 'sek', 'registro.tipos' => ['1' => 'Alojamiento'], 'registro.fotos.subir' => true, 'registro.fotos.destino' => 'alojarse']);
+        config(['registro.web' => true, 'registro.pausa_ms' => 0, 'registro.geocodificar' => false, 'registro.alojarse.secreto' => 'sek', 'registro.tipos' => ['1' => 'Alojamiento'], 'registro.fotos.subir' => true, 'registro.fotos.destino' => 'alojarse']);
         $perfil = $this->foto(1600, 1200, 11);
         $enviados = [];
         $subidas = 0;
@@ -165,7 +165,7 @@ class RegistroImportarTest extends TestCase
     public function test_fotos_quedan_en_hostinger_sin_subirlas_a_base44(): void
     {
         $dir = sys_get_temp_dir() . '/fotos-' . uniqid();
-        config(['registro.pausa_ms' => 0, 'registro.geocodificar' => false, 'registro.alojarse.secreto' => 'sek', 'registro.tipos' => ['1' => 'Alojamiento'],
+        config(['registro.web' => true, 'registro.pausa_ms' => 0, 'registro.geocodificar' => false, 'registro.alojarse.secreto' => 'sek', 'registro.tipos' => ['1' => 'Alojamiento'],
             'registro.fotos.subir' => true, 'registro.fotos.destino' => 'hostinger', 'registro.fotos.dir' => $dir, 'registro.fotos.url' => 'https://fotos.localtur.com/registro']);
         $perfil = $this->foto(1600, 1200, 11);
         $enviados = [];
@@ -212,7 +212,7 @@ class RegistroImportarTest extends TestCase
 
     public function test_sin_subir_fotos_envia_sin_fotos_y_luego_reencola(): void
     {
-        config(['registro.pausa_ms' => 0, 'registro.geocodificar' => false, 'registro.alojarse.secreto' => 'sek', 'registro.tipos' => ['1' => 'Alojamiento'], 'registro.fotos.subir' => false]);
+        config(['registro.web' => true, 'registro.pausa_ms' => 0, 'registro.geocodificar' => false, 'registro.alojarse.secreto' => 'sek', 'registro.tipos' => ['1' => 'Alojamiento'], 'registro.fotos.subir' => false]);
         $enviados = [];
         Http::fake(function (Request $r) use (&$enviados) {
             $u = $r->url();
@@ -246,7 +246,7 @@ class RegistroImportarTest extends TestCase
 
     public function test_limite_de_base44_no_marca_error_ni_suma_intentos(): void
     {
-        config(['registro.pausa_ms' => 0, 'registro.geocodificar' => false, 'registro.alojarse.secreto' => 'sek', 'registro.tipos' => ['1' => 'Alojamiento'],
+        config(['registro.web' => true, 'registro.pausa_ms' => 0, 'registro.geocodificar' => false, 'registro.alojarse.secreto' => 'sek', 'registro.tipos' => ['1' => 'Alojamiento'],
             'registro.fotos.subir' => false, 'registro.alojarse.espera_max_s' => 0, 'registro.alojarse.pausa_lote_s' => 0]);
         $limite = 'Rate limit exceeded: entity_list allows 140 requests per 60s for each caller of this app. Retry after 47s.';
         $llamadas = 0;
@@ -291,7 +291,7 @@ class RegistroImportarTest extends TestCase
 
     public function test_sin_conexion_con_el_registro_no_marca_errores(): void
     {
-        config(['registro.pausa_ms' => 0, 'registro.geocodificar' => false, 'registro.alojarse.secreto' => 'sek', 'registro.tipos' => ['1' => 'Alojamiento']]);
+        config(['registro.web' => true, 'registro.pausa_ms' => 0, 'registro.geocodificar' => false, 'registro.alojarse.secreto' => 'sek', 'registro.tipos' => ['1' => 'Alojamiento']]);
         $fila = fn (string $id, string $estado, ?string $error, int $intentos) => ['registro_id' => $id, 'tipo' => '1', 'url' => "https://serviciosturisticos.sernatur.cl/$id-a", 'estado' => $estado, 'error' => $error, 'intentos' => $intentos, 'created_at' => now(), 'updated_at' => now()];
         DB::table('registro_fichas')->insert([$fila('1', 'pendiente', null, 0), $fila('2', 'error', 'La ficha respondió 0', 5)]);
         $alojarse = 0;
@@ -313,7 +313,7 @@ class RegistroImportarTest extends TestCase
 
     public function test_al_volver_la_conexion_reencola_las_que_fallaron_por_ella(): void
     {
-        config(['registro.pausa_ms' => 0, 'registro.geocodificar' => false, 'registro.tipos' => ['1' => 'Alojamiento']]);
+        config(['registro.web' => true, 'registro.pausa_ms' => 0, 'registro.geocodificar' => false, 'registro.tipos' => ['1' => 'Alojamiento']]);
         $fila = fn (string $id, string $error, int $intentos) => ['registro_id' => $id, 'tipo' => '1', 'url' => "https://serviciosturisticos.sernatur.cl/$id-a", 'estado' => 'error', 'error' => $error, 'intentos' => $intentos, 'created_at' => now(), 'updated_at' => now()];
         DB::table('registro_fichas')->insert([$fila('1', 'La ficha respondió 0', 5), $fila('2', 'La ficha respondió 500', 5)]);
         Http::fake(fn (Request $r) => str_contains($r->url(), 'resultado.php') ? Http::response('<html>0 Servicios</html>') : Http::response('<html>ok</html>'));
@@ -344,7 +344,7 @@ class RegistroImportarTest extends TestCase
 
     public function test_planilla_se_carga_deduplica_y_se_envia_sin_el_sitio_del_registro(): void
     {
-        config(['registro.pausa_ms' => 0, 'registro.geocodificar' => false, 'registro.alojarse.secreto' => 'sek', 'registro.alojarse.pausa_lote_s' => 0]);
+        config(['registro.web' => false, 'registro.pausa_ms' => 0, 'registro.geocodificar' => false, 'registro.alojarse.secreto' => 'sek', 'registro.alojarse.pausa_lote_s' => 0]);
         DB::table('registro_fichas')->insert([
             ['registro_id' => '26624', 'tipo' => '1', 'url' => 'https://serviciosturisticos.sernatur.cl/26624-cabanas-pukelahue', 'estado' => 'pendiente', 'created_at' => now(), 'updated_at' => now()],
             ['registro_id' => '30001', 'tipo' => '2', 'url' => 'https://serviciosturisticos.sernatur.cl/30001-restaurant-vistamar', 'estado' => 'creado', 'created_at' => now(), 'updated_at' => now()],
@@ -372,7 +372,7 @@ class RegistroImportarTest extends TestCase
 
                 return Http::response(['resultados' => array_map(fn ($i) => ['id' => $i['id'], 'estado' => 'creado', 'aviso_id' => 'a' . $i['id'], 'entidad' => 'Cabin'], $r['items'])]);
             }
-            throw new \Illuminate\Http\Client\ConnectionException('cURL error 28: Connection timed out');
+            $this->fail('con el sitio apagado no se pide nada al registro: ' . $r->url());
         });
         $this->artisan('registro:importar')->assertSuccessful();
 
